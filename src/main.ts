@@ -18,18 +18,19 @@ async function bootstrap() {
   app.use(cookieParser());
 
   const corsOriginsRaw = process.env.CORS_ORIGINS;
-  const frontendUrl = process.env.FRONTEND_URL;
-  const port = process.env.PORT;
-
-  if (!corsOriginsRaw || !frontendUrl || !port) {
-    throw new Error("CORS_ORIGINS, FRONTEND_URL, dan PORT wajib diisi di file .env");
+  if (!corsOriginsRaw) {
+    throw new Error("CORS_ORIGINS wajib diisi di file .env");
   }
 
+  const port = Number(process.env.PORT) || 3000;
+
   const allowedOrigins = Array.from(
-    new Set([
-      ...corsOriginsRaw.split(",").map((o) => o.trim()).filter(Boolean),
-      frontendUrl.trim(),
-    ])
+    new Set(
+      corsOriginsRaw
+        .split(",")
+        .map((o) => o.trim())
+        .filter(Boolean)
+    )
   );
 
   app.enableCors({
@@ -41,8 +42,8 @@ async function bootstrap() {
 
   app.useGlobalFilters(new ApiExceptionFilter());
 
-  await app.listen(port);
-  console.log(`[NestJS] Backend BRM Media Analytics berjalan di http://localhost:${port}/api`);
+  await app.listen(port, "0.0.0.0");
+  console.log(`[NestJS] Backend BRM Media Analytics berjalan di port ${port}`);
 }
 
 bootstrap();
