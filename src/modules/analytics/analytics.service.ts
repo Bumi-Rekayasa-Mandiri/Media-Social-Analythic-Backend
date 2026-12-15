@@ -107,6 +107,7 @@ export class AnalyticsService {
     let totalReach = 0;
     let totalInteractions = 0;
     let totalSaved = 0;
+    let totalShares = 0;
 
     let carouselCount = 0;
     let reelsCount = 0;
@@ -141,6 +142,7 @@ export class AnalyticsService {
         likes: number;
         comments: number;
         saved: number;
+        shares: number;
       }
     >();
     const tagMap = new Map<string, { topic: string; posts: number; saved: number; interactions: number }>();
@@ -166,13 +168,15 @@ export class AnalyticsService {
     const quadrantData = posts.map((p) => {
       const pLikes = p.likes || 0;
       const pComments = p.comments || 0;
-      const pSaved = p.saved || Math.round(pLikes * 0.16);
+      const pSaved = p.saved || 0;
+      const pShares = p.shares || 0;
       const pReach = p.reach || p.views || (pLikes * 5 + pComments * 8);
-      const pInteractions = p.interactions || (pLikes + pComments + pSaved);
+      const pInteractions = p.interactions ?? (pLikes + pComments + pSaved + pShares);
 
       totalLikes += pLikes;
       totalComments += pComments;
       totalSaved += pSaved;
+      totalShares += pShares;
       totalViews += p.views || Math.round(pReach * 1.2);
       totalReach += pReach;
       totalInteractions += pInteractions;
@@ -230,6 +234,7 @@ export class AnalyticsService {
           likes: 0,
           comments: 0,
           saved: 0,
+          shares: 0,
         };
         existingBucket.posts++;
         existingBucket.interactions += pInteractions;
@@ -237,6 +242,7 @@ export class AnalyticsService {
         existingBucket.likes += pLikes;
         existingBucket.comments += pComments;
         existingBucket.saved += pSaved;
+        existingBucket.shares += pShares;
         timelineMap.set(bucketKey, existingBucket);
 
         const hour = date.getHours();
@@ -292,13 +298,14 @@ export class AnalyticsService {
         interactions: pInteractions,
         likes: pLikes,
         comments: pComments,
+        shares: pShares,
         quadrant,
       };
     });
 
     const timelineTrend = Array.from(timelineMap.values())
       .sort((a, b) => a.timestamp - b.timestamp)
-      .map(({ period, posts, interactions, reach, likes, comments, saved }) => ({
+      .map(({ period, posts, interactions, reach, likes, comments, saved, shares }) => ({
         period,
         posts,
         interactions,
@@ -306,6 +313,7 @@ export class AnalyticsService {
         likes,
         comments,
         saved,
+        shares,
       }));
 
     const topicPerformance = Array.from(tagMap.values())
@@ -378,6 +386,7 @@ export class AnalyticsService {
         totalLikes,
         totalComments,
         totalSaved,
+        totalShares,
         totalViews,
         totalReach,
         totalEngagement: totalInteractions,
@@ -424,20 +433,42 @@ export class AnalyticsService {
     return this.generateFreshRecommendations();
   }
 
+  private getPostInteractions(post: any): number {
+    return post.interactions ?? ((post.likes || 0) + (post.comments || 0) + (post.saved || 0) + (post.shares || 0));
+  }
+
   async generateFreshRecommendations() {
     const { data: posts } = await this.postsService.findAll();
     const sortedPosts = [...posts].sort(
-      (a, b) => ((b.likes || 0) + (b.comments || 0)) - ((a.likes || 0) + (a.comments || 0))
+      (a, b) => this.getPostInteractions(b) - this.getPostInteractions(a)
     );
     const topPosts = sortedPosts.slice(0, 3);
-    const bottomPosts = sortedPosts.slice(-2);
+    const bottomPosts = sortedPosts.slice(Math.max(3, sortedPosts.length - 2));
+    const avgInteractions =
+      posts.length > 0
+        ? Math.round(posts.reduce((sum, p) => sum + this.getPostInteractions(p), 0) / posts.length)
+        : 0;
 
-    const llmResult = await this.callGeminiLLM(topPosts, bottomPosts, posts.length);
+    const llmResult = await this.callGeminiLLM(topPosts, bottomPosts, posts.length, avgInteractions);
     if (llmResult) {
+      const topIds = new Set(topPosts.map((p) => p.id));
+      const bottomIds = new Set(bottomPosts.map((p) => p.id));
+      const normalizedIdeas = (llmResult.nextContentIdeas || []).map((idea: ContentIdea) => {
+        let priority = idea.priority;
+        if (idea.referencePostId && topIds.has(idea.referencePostId)) {
+          priority = "Tinggi";
+        } else if (idea.referencePostId && bottomIds.has(idea.referencePostId)) {
+          priority = "Optimalisasi";
+        } else if (priority !== "Tinggi" && priority !== "Sedang" && priority !== "Optimalisasi") {
+          priority = "Sedang";
+        }
+        return { ...idea, priority };
+      });
+
       this.cachedRecommendations = {
         accountScore: llmResult.accountScore || "88/100 (Optimal)",
         executiveSummary: llmResult.executiveSummary || "",
-        nextContentIdeas: llmResult.nextContentIdeas || [],
+        nextContentIdeas: normalizedIdeas,
       };
       this.lastGeneratedTime = Date.now();
 
@@ -539,7 +570,7 @@ export class AnalyticsService {
 Tugas: Berikan evaluasi analitik mendalam dan objektif terhadap satu postingan Instagram ini:
 
 Format: ${post.type || "Postingan"}
-Metrik: ${post.likes || 0} likes, ${post.comments || 0} komentar, ${post.views || 0} views, ${post.reach || 0} reach, ${post.saved || 0} saved, ${post.interactions || 0} interaksi
+Metrik: ${post.likes || 0} likes, ${post.comments || 0} komentar, ${post.views || 0} views, ${post.reach || 0} reach, ${post.saved || 0} saved, ${post.shares || 0} shares, ${post.interactions || 0} interaksi
 Tanggal Publikasi: ${post.publishedAt || "-"}
 Caption: "${post.caption || ""}"
 Tags: ${(post.tags || []).join(", ") || "-"}
@@ -587,25 +618,33 @@ Instruksi:
           "Content-Type": "application/json",
           Accept: "application/json",
         },
-        signal: AbortSignal.timeout(30000),
+        signal: AbortSignal.timeout(45000),
         body: JSON.stringify({
           model,
           messages: [{ role: "user", content: userContent }],
           temperature: 0.2,
-          max_tokens: 800,
+          max_tokens: 4096,
           stream: false,
         }),
       });
 
-      if (!res.ok) return null;
+      if (!res.ok) {
+        console.warn("[Gemini] Single post API error:", res.status, await res.text());
+        return null;
+      }
       const json = await res.json();
-      const rawContent = json.choices?.[0]?.message?.content || "";
+      const choice = json.choices?.[0];
+      const rawContent = choice?.message?.content || "";
       const firstBrace = rawContent.indexOf("{");
       const lastBrace = rawContent.lastIndexOf("}");
-      if (firstBrace === -1 || lastBrace === -1) return null;
+      if (firstBrace === -1 || lastBrace === -1) {
+        console.warn("[Gemini] Single post invalid JSON output, finish_reason:", choice?.finish_reason);
+        return null;
+      }
       const jsonStr = rawContent.substring(firstBrace, lastBrace + 1);
       const parsed = JSON.parse(jsonStr);
       if (!parsed.rating || !parsed.summary || !parsed.strength || !parsed.weakness || !parsed.recommendation) {
+        console.warn("[Gemini] Single post incomplete fields:", Object.keys(parsed));
         return null;
       }
       return {
@@ -615,12 +654,18 @@ Instruksi:
         weakness: String(parsed.weakness),
         recommendation: String(parsed.recommendation),
       };
-    } catch {
+    } catch (err) {
+      console.error("[Gemini] Single post exception:", err);
       return null;
     }
   }
 
-  private async callGeminiLLM(topPosts: any[], bottomPosts: any[], totalCount: number): Promise<any | null> {
+  private async callGeminiLLM(
+    topPosts: any[],
+    bottomPosts: any[],
+    totalCount: number,
+    avgInteractions: number
+  ): Promise<any | null> {
     const url = process.env.GEMINI_ROUTER_URL;
     const apiKey = process.env.GEMINI_API_KEY;
     const model = process.env.GEMINI_MODEL;
@@ -629,21 +674,27 @@ Instruksi:
       return null;
     }
 
+    const formatPostSummary = (p: any, i: number) =>
+      `${i + 1}. [ID: ${p.id}] Format: ${p.type} | Likes: ${p.likes || 0} | Comments: ${p.comments || 0} | Saved: ${p.saved || 0} | Shares: ${p.shares || 0} | Reach: ${p.reach || 0} | Views: ${p.views || 0} | Total Interaksi: ${this.getPostInteractions(p)} | URL: ${p.postUrl} | Caption: "${p.caption || ""}"`;
+
     const promptText = `Kamu adalah Content Strategist & Media Specialist untuk tim Marketing PT Bumi Rekayasa Mandiri (@bumirekayasamandiri - konstruksi pabrik, MEP, penangkal petir & grounding).
 Fokus utama: Membuat konten yang ramai jangkauan (views & reach tinggi) dan memancing interaksi komentar dari kalangan industri pabrik.
-Total post dipantau: ${totalCount}.
+Total post dipantau: ${totalCount}. Rata-rata total interaksi akun: ${avgInteractions}.
 
 Top 3 Konten Terbaik:
-${topPosts.map((p, i) => `${i + 1}. [ID: ${p.id}] Format: ${p.type} | Likes: ${p.likes} | Comments: ${p.comments} | Views: ${p.views} | URL: ${p.postUrl} | Caption: "${(p.caption || "").slice(0, 100)}..."`).join("\n")}
+${topPosts.map(formatPostSummary).join("\n")}
 
 Sample Konten Terbawah:
-${bottomPosts.map((p, i) => `${i + 1}. [ID: ${p.id}] Format: ${p.type} | Likes: ${p.likes} | Comments: ${p.comments} | Views: ${p.views} | URL: ${p.postUrl} | Caption: "${(p.caption || "").slice(0, 100)}..."`).join("\n")}
+${bottomPosts.map(formatPostSummary).join("\n")}
 
 Tugas:
 1. Berikan skor akun (format: "XX/100 (Keterangan)").
 2. Buat Executive Summary analitik akun dalam 1-2 kalimat ringkas berbasis data riil.
 3. Rumuskan 4 ide konten siap produksi untuk tim marketing/kreator BRM:
-   - priority ("Tinggi" | "Sedang" | "Optimalisasi")
+   - priority: Tetapkan berdasarkan aturan berikut:
+     * "Tinggi" jika ide mereplikasi pola unggahan acuan dari Top 3 Konten Terbaik (total interaksi >= rata-rata ${avgInteractions}).
+     * "Optimalisasi" jika ide memperbaiki kelemahan unggahan acuan dari Sample Konten Terbawah (total interaksi < rata-rata ${avgInteractions}).
+     * "Sedang" jika ide merupakan variasi topik atau format baru di luar acuan langsung terbaik/terbawah.
    - title: Judul topik konkret pekerjaan teknis lapangan/pabrik
    - recommendedFormat: "Video Reels" atau "Carousel Slide"
    - suggestedDay: Hari dan jam terbaik publikasi
@@ -682,12 +733,12 @@ Respon WAJIB HANYA dalam format JSON valid tanpa pembungkus teks lain:
           "Content-Type": "application/json",
           Accept: "application/json",
         },
-        signal: AbortSignal.timeout(45000),
+        signal: AbortSignal.timeout(60000),
         body: JSON.stringify({
           model,
           messages: [{ role: "user", content: promptText }],
           temperature: 0.3,
-          max_tokens: 2500,
+          max_tokens: 8192,
           stream: false,
         }),
       });
@@ -697,10 +748,14 @@ Respon WAJIB HANYA dalam format JSON valid tanpa pembungkus teks lain:
         return null;
       }
       const json = await res.json();
-      const rawContent = json.choices?.[0]?.message?.content || "";
+      const choice = json.choices?.[0];
+      const rawContent = choice?.message?.content || "";
       const firstBrace = rawContent.indexOf("{");
       const lastBrace = rawContent.lastIndexOf("}");
-      if (firstBrace === -1 || lastBrace === -1) return null;
+      if (firstBrace === -1 || lastBrace === -1) {
+        console.warn("[Gemini] Recommendations invalid JSON output, finish_reason:", choice?.finish_reason);
+        return null;
+      }
       const jsonStr = rawContent.substring(firstBrace, lastBrace + 1);
       return JSON.parse(jsonStr);
     } catch (err) {

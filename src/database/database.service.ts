@@ -6,14 +6,22 @@ export class DatabaseService implements OnModuleDestroy {
   private client: MongoClient | null = null;
   private clientPromise: Promise<MongoClient | null> | null = null;
   private lastFailedAt = 0;
-  private readonly retryIntervalMs = 60 * 1000;
+  private missingEnvWarned = false;
+  private readonly retryIntervalMs = 15 * 1000;
 
   async getDb(): Promise<Db | null> {
     const uri = process.env.MONGODB_URI;
     const dbName = process.env.MONGODB_DB_NAME;
     if (!uri || !dbName) {
+      if (!this.missingEnvWarned) {
+        this.missingEnvWarned = true;
+        console.warn(
+          `[MongoDB] Konfigurasi belum lengkap: MONGODB_URI=${uri ? "set" : "MISSING"}, MONGODB_DB_NAME=${dbName ? "set" : "MISSING"}`
+        );
+      }
       return null;
     }
+    this.missingEnvWarned = false;
 
     if (this.client) {
       try {
@@ -32,8 +40,8 @@ export class DatabaseService implements OnModuleDestroy {
         let c: MongoClient | null = null;
         try {
           c = new MongoClient(uri, {
-            serverSelectionTimeoutMS: 2000,
-            connectTimeoutMS: 2000,
+            serverSelectionTimeoutMS: 5000,
+            connectTimeoutMS: 5000,
           });
           c.on("error", (err) => {
             console.warn("[MongoDB] Client error:", err instanceof Error ? err.message : String(err));

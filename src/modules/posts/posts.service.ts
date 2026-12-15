@@ -96,7 +96,7 @@ export class PostsService {
     if (!token || !accountId || !graphVersion) return [];
 
     try {
-      const fields = "id,caption,media_type,timestamp,permalink,like_count,comments_count,media_url,thumbnail_url,insights.metric(views,reach,saved,total_interactions)";
+      const fields = "id,caption,media_type,timestamp,permalink,like_count,comments_count,media_url,thumbnail_url,insights.metric(views,reach,saved,shares,total_interactions)";
       let nextUrl: string | null = `https://graph.facebook.com/${graphVersion}/${accountId}/media?fields=${encodeURIComponent(fields)}&limit=50&access_token=${token}`;
       const rawPosts: any[] = [];
 
@@ -119,7 +119,7 @@ export class PostsService {
       console.log(`[Meta API] Berhasil menarik ${rawPosts.length} postingan live dari Meta`);
 
       return rawPosts.map((p: any) => {
-        const metrics: Record<string, number> = { views: 0, reach: 0, saved: 0, total_interactions: 0 };
+        const metrics: Record<string, number> = { views: 0, reach: 0, saved: 0, shares: 0, total_interactions: 0 };
         if (p.insights?.data) {
           p.insights.data.forEach((item: any) => {
             metrics[item.name] = item.values?.[0]?.value || 0;
@@ -144,7 +144,8 @@ export class PostsService {
           views: metrics.views || 0,
           reach: metrics.reach || 0,
           saved: metrics.saved || 0,
-          interactions: metrics.total_interactions || ((p.like_count || 0) + (p.comments_count || 0)),
+          shares: metrics.shares || 0,
+          interactions: metrics.total_interactions ?? ((p.like_count || 0) + (p.comments_count || 0) + (metrics.saved || 0) + (metrics.shares || 0)),
           publishedAt: p.timestamp || new Date().toISOString(),
           tags,
         };
@@ -179,7 +180,8 @@ export class PostsService {
       views: d.views || 0,
       reach: d.reach || 0,
       saved: d.saved || 0,
-      interactions: d.interactions || ((d.likes || 0) + (d.comments || 0)),
+      shares: d.shares || 0,
+      interactions: d.interactions ?? ((d.likes || 0) + (d.comments || 0) + (d.saved || 0) + (d.shares || 0)),
       publishedAt: d.posted_at || d.timestamp || d.publishedAt || new Date().toISOString(),
       tags,
       aiInsight: d.ai_insight,
@@ -207,6 +209,7 @@ export class PostsService {
               views: p.views,
               reach: p.reach,
               saved: p.saved,
+              shares: p.shares,
               interactions: p.interactions,
               posted_at: p.publishedAt,
               timestamp: new Date().toISOString(),
@@ -227,7 +230,7 @@ export class PostsService {
       views: [{ showGridLines: true }],
     });
 
-    ws.mergeCells("A1:L1");
+    ws.mergeCells("A1:M1");
     const titleCell = ws.getCell("A1");
     titleCell.value = "PT BUMI REKAYASA MANDIRI - LAPORAN ANALITIK KONTEN INSTAGRAM";
     titleCell.font = { name: "Calibri", size: 13, bold: true, color: { argb: "FFFFFFFF" } };
@@ -235,7 +238,7 @@ export class PostsService {
     titleCell.alignment = { vertical: "middle", horizontal: "center" };
     ws.getRow(1).height = 32;
 
-    ws.mergeCells("A2:L2");
+    ws.mergeCells("A2:M2");
     const subCell = ws.getCell("A2");
     subCell.value = `Akun: @bumirekayasamandiri   |   Waktu Unduh: ${new Date().toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}`;
     subCell.font = { name: "Calibri", size: 10, italic: true, color: { argb: "FFFFFFFF" } };
@@ -256,6 +259,7 @@ export class PostsService {
       "Suka (Likes)",
       "Komentar",
       "Disimpan (Saved)",
+      "Dibagikan (Shares)",
       "Total Interaksi",
       "Tautan Instagram",
     ];
@@ -285,6 +289,7 @@ export class PostsService {
       { key: "likes", width: 16 },
       { key: "comments", width: 15 },
       { key: "saved", width: 18 },
+      { key: "shares", width: 18 },
       { key: "interactions", width: 18 },
       { key: "url", width: 22 },
     ];
@@ -312,7 +317,7 @@ export class PostsService {
           : "Gambar";
 
       const totalInteractions =
-        p.interactions || ((p.likes || 0) + (p.comments || 0) + (p.saved || 0));
+        p.interactions ?? ((p.likes || 0) + (p.comments || 0) + (p.saved || 0) + (p.shares || 0));
 
       const cleanCaption = (p.caption || "-").replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
 
@@ -327,6 +332,7 @@ export class PostsService {
         p.likes || 0,
         p.comments || 0,
         p.saved || 0,
+        p.shares || 0,
         totalInteractions,
         "",
       ]);
@@ -354,10 +360,10 @@ export class PostsService {
           cell.alignment = { vertical: "middle", horizontal: "center" };
         } else if (colNumber === 5) {
           cell.alignment = { vertical: "middle", horizontal: "left", wrapText: false };
-        } else if (colNumber >= 6 && colNumber <= 11) {
+        } else if (colNumber >= 6 && colNumber <= 12) {
           cell.alignment = { vertical: "middle", horizontal: "center" };
           cell.numFmt = "#,##0";
-        } else if (colNumber === 12) {
+        } else if (colNumber === 13) {
           cell.alignment = { vertical: "middle", horizontal: "center" };
           if (p.postUrl) {
             cell.value = {
@@ -386,6 +392,7 @@ export class PostsService {
         { formula: `SUM(I${startRow}:I${endRow})` },
         { formula: `SUM(J${startRow}:J${endRow})` },
         { formula: `SUM(K${startRow}:K${endRow})` },
+        { formula: `SUM(L${startRow}:L${endRow})` },
         "",
       ]);
 
@@ -407,13 +414,13 @@ export class PostsService {
         };
         if (colNumber === 1) {
           cell.alignment = { vertical: "middle", horizontal: "center" };
-        } else if (colNumber >= 6 && colNumber <= 11) {
+        } else if (colNumber >= 6 && colNumber <= 12) {
           cell.alignment = { vertical: "middle", horizontal: "center" };
           cell.numFmt = "#,##0";
         }
       });
 
-      ws.autoFilter = `A4:L${endRow}`;
+      ws.autoFilter = `A4:M${endRow}`;
     }
 
     const buffer = await wb.xlsx.writeBuffer();
@@ -421,7 +428,7 @@ export class PostsService {
   }
 
   async generateCsv(): Promise<string> {
-    const headers = ["No", "Post ID", "Shortcode", "Format", "Caption", "Likes", "Komentar", "Disimpan", "Views", "Reach", "Interaksi", "URL", "Tanggal Terbit"];
+    const headers = ["No", "Post ID", "Shortcode", "Format", "Caption", "Likes", "Komentar", "Disimpan", "Dibagikan", "Views", "Reach", "Interaksi", "URL", "Tanggal Terbit"];
     if (this.cachedPosts.length === 0) {
       await this.findAll();
     }
@@ -435,9 +442,10 @@ export class PostsService {
       p.likes,
       p.comments,
       p.saved || 0,
+      p.shares || 0,
       p.views || 0,
       p.reach || 0,
-      p.interactions || ((p.likes || 0) + (p.comments || 0) + (p.saved || 0)),
+      p.interactions ?? ((p.likes || 0) + (p.comments || 0) + (p.saved || 0) + (p.shares || 0)),
       p.postUrl,
       p.publishedAt,
     ]);

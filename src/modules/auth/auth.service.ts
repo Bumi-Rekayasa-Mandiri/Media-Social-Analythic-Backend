@@ -1,4 +1,9 @@
-import { Injectable, ForbiddenException, UnauthorizedException } from "@nestjs/common";
+import {
+  Injectable,
+  ForbiddenException,
+  UnauthorizedException,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import { DatabaseService } from "../../database/database.service";
 import { createSignedToken, verifySignedToken } from "./token.util";
 
@@ -103,7 +108,12 @@ export class AuthService {
     const db = await this.dbService.getDb();
     if (!db) {
       if (!isEnvAdmin) {
-        throw new ForbiddenException("Layanan basis data tidak tersedia atau akun belum terdaftar.");
+        console.warn(
+          `[Auth] Login ditolak untuk ${userEmail}: MongoDB tidak tersedia dan email tidak terdaftar di ADMIN_EMAILS (jumlah=${adminEmails.length}).`
+        );
+        throw new ServiceUnavailableException(
+          "Layanan basis data tidak tersedia. Hubungi Admin untuk memeriksa koneksi MongoDB."
+        );
       }
       assignedRole = "admin";
     } else {

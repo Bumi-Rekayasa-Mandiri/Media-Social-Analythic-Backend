@@ -18,6 +18,7 @@ export interface InstagramPost {
   views?: number;
   reach?: number;
   saved?: number;
+  shares?: number;
   interactions?: number;
   publishedAt: string;
   tags: string[];
@@ -30,6 +31,8 @@ export interface DashboardUser {
   email: string;
   role: "admin" | "marketing";
   status: "active" | "inactive";
+  whatsappNumber?: string;
+  receiveDailyReport?: boolean;
   avatarUrl?: string;
   addedAt: string;
   lastLoginAt?: string;
